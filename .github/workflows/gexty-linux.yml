@@ -37,17 +37,19 @@ jobs:
         run: |
           mkdir -p board/gexty
           cat > board/gexty/gexty-graphical.config <<'EOF'
+          BR2_TARGET_GENERIC_HOSTNAME="gexty"
+          BR2_TARGET_GENERIC_ISSUE="Welcome to Gexty"
+
           # Interface gráfica
           BR2_PACKAGE_LIBDRM=y
           BR2_PACKAGE_MESA3D=y
 
-          # Qt / interface Gexty
-          BR2_PACKAGE_QT5=y
-          BR2_PACKAGE_QT5BASE=y
-          BR2_PACKAGE_QT5BASE_GUI=y
-          BR2_PACKAGE_QT5BASE_LINUXFB=y
-          BR2_PACKAGE_QT5DECLARATIVE=y
-          BR2_PACKAGE_QT5QUICKCONTROLS2=y
+          # Qt6 / interface Gexty
+          BR2_PACKAGE_QT6=y
+          BR2_PACKAGE_QT6BASE=y
+          BR2_PACKAGE_QT6BASE_GUI=y
+          BR2_PACKAGE_QT6BASE_LINUXFB=y
+          BR2_PACKAGE_QT6DECLARATIVE=y
 
           # Vídeo / intro WebM
           BR2_PACKAGE_GSTREAMER1=y
