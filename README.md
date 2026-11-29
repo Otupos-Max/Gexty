@@ -27,3 +27,4 @@ A intro do Gexty é um vídeo no formato `.webm`:
 
 ```text
 assets/boot/gexty.webm
+Teste do Actions.
