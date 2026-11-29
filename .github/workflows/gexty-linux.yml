@@ -1,0 +1,65 @@
+name: Gexty Linux ARM64
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+
+    steps:
+      - name: Baixar código
+        uses: actions/checkout@v4
+
+      - name: Instalar dependências
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential libncurses-dev \
+            cpio unzip rsync bc file wget git \
+            libssl-dev python3 perl
+
+      - name: Cache de downloads
+        uses: actions/cache@v4
+        with:
+          path: ~/buildroot-dl
+          key: buildroot-dl-2026.08.2
+          restore-keys: buildroot-dl-
+
+      - name: Cache do compilador
+        uses: actions/cache@v4
+        with:
+          path: ~/.buildroot-ccache
+          key: buildroot-ccache-${{ github.run_id }}
+          restore-keys: buildroot-ccache-
+
+      - name: Baixar Buildroot
+        run: |
+          wget -q https://buildroot.org/downloads/buildroot-2026.08.2.tar.xz
+          tar xf buildroot-2026.08.2.tar.xz
+          mv buildroot-2026.08.2 buildroot
+
+      - name: Configurar Gexty
+        run: |
+          cd buildroot
+          make qemu_aarch64_virt_defconfig
+          echo 'BR2_DL_DIR="$(HOME)/buildroot-dl"' >> .config
+          echo 'BR2_CCACHE=y' >> .config
+          echo 'BR2_CCACHE_DIR="$(HOME)/.buildroot-ccache"' >> .config
+          echo 'BR2_TARGET_GENERIC_HOSTNAME="gexty"' >> .config
+          echo 'BR2_TARGET_GENERIC_ISSUE="Bem-vindo ao Gexty"' >> .config
+          make olddefconfig
+
+      - name: Compilar
+        run: |
+          cd buildroot
+          make -j"$(nproc)"
+
+      - name: Salvar imagem
+        uses: actions/upload-artifact@v4
+        with:
+          name: gexty-linux-arm64
+          path: |
+            buildroot/output/images/Image
+            buildroot/output/images/rootfs.ext4
