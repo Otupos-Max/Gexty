@@ -1,0 +1,35 @@
+name: Build Gexty
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Baixar código
+        uses: actions/checkout@v4
+
+      - name: Instalar ferramentas
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            g++ \
+            nasm \
+            grub-pc-bin \
+            xorriso \
+            qemu-system-x86
+
+      - name: Compilar Gexty
+        run: make
+
+      - name: Criar ISO
+        run: make iso
+
+      - name: Salvar ISO
+        uses: actions/upload-artifact@v4
+        with:
+          name: gexty-iso
+          path: gexty.iso
