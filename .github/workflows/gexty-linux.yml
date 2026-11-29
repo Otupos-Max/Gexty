@@ -1,4 +1,4 @@
-name: Gexty Linux ARM64
+name: Gexty Linux
 
 on:
   workflow_dispatch:
@@ -6,7 +6,7 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 180
+    timeout-minutes: 240
 
     steps:
       - name: Baixar código
@@ -16,50 +16,69 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y \
-            build-essential libncurses-dev \
-            cpio unzip rsync bc file wget git \
-            libssl-dev python3 perl
-
-      - name: Cache de downloads
-        uses: actions/cache@v4
-        with:
-          path: ~/buildroot-dl
-          key: buildroot-dl-2026.08.2
-          restore-keys: buildroot-dl-
-
-      - name: Cache do compilador
-        uses: actions/cache@v4
-        with:
-          path: ~/.buildroot-ccache
-          key: buildroot-ccache-${{ github.run_id }}
-          restore-keys: buildroot-ccache-
+            build-essential \
+            git \
+            wget \
+            cpio \
+            unzip \
+            rsync \
+            bc \
+            libncurses-dev \
+            libssl-dev \
+            file \
+            python3 \
+            python3-pip
 
       - name: Baixar Buildroot
         run: |
-          wget -q https://buildroot.org/downloads/buildroot-2026.08.2.tar.xz
-          tar xf buildroot-2026.08.2.tar.xz
-          mv buildroot-2026.08.2 buildroot
+          git clone --depth 1 https://gitlab.com/buildroot.org/buildroot.git buildroot
 
-      - name: Configurar Gexty
+      - name: Criar configuração gráfica do Gexty
+        run: |
+          mkdir -p board/gexty
+          cat > board/gexty/gexty-graphical.config <<'EOF'
+          # Interface gráfica
+          BR2_PACKAGE_LIBDRM=y
+          BR2_PACKAGE_MESA3D=y
+
+          # Qt / interface Gexty
+          BR2_PACKAGE_QT5=y
+          BR2_PACKAGE_QT5BASE=y
+          BR2_PACKAGE_QT5BASE_GUI=y
+          BR2_PACKAGE_QT5BASE_LINUXFB=y
+          BR2_PACKAGE_QT5DECLARATIVE=y
+          BR2_PACKAGE_QT5QUICKCONTROLS2=y
+
+          # Vídeo / intro WebM
+          BR2_PACKAGE_GSTREAMER1=y
+          BR2_PACKAGE_GST1_PLUGINS_BASE=y
+          BR2_PACKAGE_GST1_PLUGINS_BASE_PLUGIN_VIDEOCONVERTSCALE=y
+          BR2_PACKAGE_GST1_PLUGINS_GOOD=y
+          BR2_PACKAGE_GST1_PLUGINS_GOOD_PLUGIN_VPX=y
+          BR2_PACKAGE_GST1_PLUGINS_BAD=y
+          BR2_PACKAGE_GST1_PLUGINS_BAD_PLUGIN_FBDEV=y
+          EOF
+
+      - name: Configurar Buildroot
         run: |
           cd buildroot
           make qemu_aarch64_virt_defconfig
-          echo 'BR2_DL_DIR="$(HOME)/buildroot-dl"' >> .config
-          echo 'BR2_CCACHE=y' >> .config
-          echo 'BR2_CCACHE_DIR="$(HOME)/.buildroot-ccache"' >> .config
-          echo 'BR2_TARGET_GENERIC_HOSTNAME="gexty"' >> .config
-          echo 'BR2_TARGET_GENERIC_ISSUE="Bem-vindo ao Gexty"' >> .config
+          cat ../board/gexty/gexty-graphical.config >> .config
           make olddefconfig
 
-      - name: Compilar
+      - name: Compilar Gexty Linux
         run: |
           cd buildroot
-          make -j"$(nproc)"
+          make -j$(nproc)
 
-      - name: Salvar imagem
+      - name: Preparar artefato
+        run: |
+          mkdir -p gexty-linux-arm64
+          cp buildroot/output/images/Image gexty-linux-arm64/
+          cp buildroot/output/images/rootfs.ext4 gexty-linux-arm64/
+
+      - name: Publicar artefato
         uses: actions/upload-artifact@v4
         with:
           name: gexty-linux-arm64
-          path: |
-            buildroot/output/images/Image
-            buildroot/output/images/rootfs.ext4
+          path: gexty-linux-arm64/
