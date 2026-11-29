@@ -49,6 +49,7 @@ jobs:
           BR2_PACKAGE_QT6BASE=y
           BR2_PACKAGE_QT6BASE_GUI=y
           BR2_PACKAGE_QT6BASE_LINUXFB=y
+          BR2_PACKAGE_QT6BASE_WIDGETS=y
           BR2_PACKAGE_QT6DECLARATIVE=y
 
           # Vídeo / intro WebM
@@ -67,6 +68,16 @@ jobs:
           make qemu_aarch64_virt_defconfig
           cat ../board/gexty/gexty-graphical.config >> .config
           make olddefconfig
+
+      - name: Mostrar configuração Qt6 e GStreamer
+        run: |
+          cd buildroot
+          echo "===== QT6 ====="
+          grep -E "^BR2_PACKAGE_QT6" .config || true
+          echo "===== GSTREAMER ====="
+          grep -E "^BR2_PACKAGE_GST1" .config || true
+          echo "===== HOSTNAME ====="
+          grep -E "^BR2_TARGET_GENERIC_HOSTNAME|^BR2_TARGET_GENERIC_ISSUE" .config || true
 
       - name: Compilar Gexty Linux
         run: |
