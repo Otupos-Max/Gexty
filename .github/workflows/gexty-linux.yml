@@ -55,12 +55,9 @@ jobs:
 
       - name: Criar defconfig do Gexty
         run: |
-          # Copia o defconfig base do QEMU AArch64
           cp buildroot/configs/qemu_aarch64_virt_defconfig \
              buildroot/configs/gexty_qemu_aarch64_defconfig
 
-          # Adiciona as opções do Gexty sem indentação (heredoc com tab-strip via <<-)
-          # As linhas abaixo NÃO têm espaços à esquerda — crítico para o Buildroot ler corretamente
           cat >> buildroot/configs/gexty_qemu_aarch64_defconfig << 'EOF'
 
 BR2_TARGET_GENERIC_HOSTNAME="gexty"
@@ -85,12 +82,12 @@ BR2_PACKAGE_GST1_PLUGINS_BAD=y
 BR2_PACKAGE_GST1_PLUGINS_BAD_PLUGIN_FBDEV=y
 EOF
 
-      - name: Verificar defconfig gerado (sem indentação)
+      - name: Verificar defconfig gerado
         run: |
-          echo "=== Últimas 30 linhas do defconfig gerado ==="
+          echo "=== Últimas 30 linhas do defconfig ==="
           tail -30 buildroot/configs/gexty_qemu_aarch64_defconfig
           echo ""
-          echo "=== Verificando ausência de indentação nas linhas BR2_PACKAGE_QT6 ==="
+          echo "=== Verificando indentação ($ = fim de linha, sem espaços à esquerda) ==="
           grep "BR2_PACKAGE_QT6" buildroot/configs/gexty_qemu_aarch64_defconfig | cat -A | head -20
 
       - name: Aplicar defconfig e rodar olddefconfig
@@ -168,7 +165,7 @@ EOF
             echo "BR2_USE_WCHAR:"
             grep "BR2_USE_WCHAR" .config || echo "  ausente"
             echo ""
-            echo "--- Bloco 'config BR2_PACKAGE_QT6' em package/qt6/Config.in ---"
+            echo "--- Bloco config BR2_PACKAGE_QT6 em package/qt6/Config.in ---"
             grep -A 20 "^config BR2_PACKAGE_QT6$" package/qt6/Config.in || true
           else
             echo "OK: BR2_PACKAGE_QT6=y presente no .config"
