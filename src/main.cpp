@@ -9,6 +9,6 @@ extern "C" void gexty_main() {
     }
 
     while (true) {
-        // O sistema fica em espera
+        // O Gexty fica em espera
     }
 }
