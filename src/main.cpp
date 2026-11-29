@@ -1,6 +1,14 @@
 extern "C" void gexty_main() {
-    // Aqui começa o Gexty
+    volatile unsigned short* vga =
+        (volatile unsigned short*)0xB8000;
+
+    const char* texto = "Gexty";
+
+    for (unsigned int i = 0; texto[i] != '\0'; i++) {
+        vga[i] = (unsigned short)(texto[i] | (0x0F << 8));
+    }
+
     while (true) {
-        // Por enquanto, o sistema fica em espera
+        // O sistema fica em espera
     }
 }
