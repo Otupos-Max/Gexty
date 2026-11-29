@@ -1,3 +1,4 @@
+
 # Ideias do Gexty
 
 - Sistema operacional experimental
@@ -10,8 +11,8 @@
 
 - [x] Criar repositório
 - [x] Adicionar intro de boot
-- [ ] Criar kernel inicial
-- [ ] Configurar GRUB
-- [ ] Criar Makefile
+- [x] Criar kernel inicial
+- [x] Configurar GRUB
+- [x] Criar Makefile
 - [ ] Mostrar texto na tela
 - [ ] Reproduzir intro
