@@ -33,10 +33,12 @@ jobs:
         run: |
           git clone --depth 1 https://gitlab.com/buildroot.org/buildroot.git buildroot
 
-      - name: Criar configuração gráfica do Gexty
+      - name: Criar defconfig do Gexty
         run: |
           mkdir -p board/gexty
-          cat > board/gexty/gexty-graphical.config <<'EOF'
+          cp buildroot/configs/qemu_aarch64_virt_defconfig board/gexty/gexty_qemu_aarch64_defconfig
+          cat >> board/gexty/gexty_qemu_aarch64_defconfig <<'EOF'
+
           BR2_TARGET_GENERIC_HOSTNAME="gexty"
           BR2_TARGET_GENERIC_ISSUE="Welcome to Gexty"
 
@@ -65,8 +67,7 @@ jobs:
       - name: Configurar Buildroot
         run: |
           cd buildroot
-          make qemu_aarch64_virt_defconfig
-          cat ../board/gexty/gexty-graphical.config >> .config
+          make BR2_EXTERNAL=../ defconfig=board/gexty/gexty_qemu_aarch64_defconfig
           make olddefconfig
 
       - name: Mostrar configuração Qt6 e GStreamer
