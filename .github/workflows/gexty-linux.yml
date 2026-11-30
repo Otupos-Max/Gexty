@@ -26,20 +26,21 @@ jobs:
           git clone --depth=1 https://github.com/buildroot/buildroot.git buildroot
           cd buildroot && git log -1 --oneline
 
-      - name: Criar defconfig do Gexty (dentro de buildroot/configs)
+      - name: Criar defconfig do Gexty
         run: |
           cp buildroot/configs/qemu_aarch64_virt_defconfig \
              buildroot/configs/gexty_qemu_aarch64_defconfig
 
           cat >> buildroot/configs/gexty_qemu_aarch64_defconfig <<'EOF'
-
-          # Toolchain: Qt6 exige C++ (libstdc++), threads NPTL e wchar.
-          # O toolchain interno padrao do Buildroot vem sem C++, por isso o Qt6 era descartado.
           BR2_TOOLCHAIN_BUILDROOT_GLIBC=y
           BR2_TOOLCHAIN_BUILDROOT_CXX=y
 
           BR2_TARGET_GENERIC_HOSTNAME="gexty"
           BR2_TARGET_GENERIC_ISSUE="Welcome to Gexty"
+
+          BR2_TARGET_ROOTFS_EXT2=y
+          BR2_TARGET_ROOTFS_EXT2_4=y
+          BR2_TARGET_ROOTFS_EXT2_SIZE="512M"
 
           BR2_PACKAGE_LIBDRM=y
           BR2_PACKAGE_MESA3D=y
@@ -60,87 +61,45 @@ jobs:
           BR2_PACKAGE_GST1_PLUGINS_BAD_PLUGIN_FBDEV=y
           EOF
 
-          # Remove a indentacao do YAML das linhas adicionadas
           sed -i 's/^[[:space:]]*//' buildroot/configs/gexty_qemu_aarch64_defconfig
 
-          echo "=== Últimas 40 linhas do defconfig ==="
-          tail -40 buildroot/configs/gexty_qemu_aarch64_defconfig
+          sed -i 's/^BR2_TARGET_ROOTFS_EXT2_SIZE=.*/BR2_TARGET_ROOTFS_EXT2_SIZE="512M"/' buildroot/configs/gexty_qemu_aarch64_defconfig
 
-      - name: Aplicar defconfig e rodar olddefconfig
+          echo "=== Tamanho do rootfs no defconfig ==="
+          grep "BR2_TARGET_ROOTFS_EXT2_SIZE" buildroot/configs/gexty_qemu_aarch64_defconfig
+
+      - name: Aplicar defconfig
         run: |
           cd buildroot
           make gexty_qemu_aarch64_defconfig
           make olddefconfig
 
-      - name: Diagnóstico
+      - name: Confirmar tamanho do rootfs
+        run: |
+          cd buildroot
+          echo "=== Configuração final do rootfs ==="
+          grep -E "^BR2_TARGET_ROOTFS_EXT2" .config || true
+
+          if ! grep -q '^BR2_TARGET_ROOTFS_EXT2_SIZE="512M"' .config; then
+            echo "ERRO: o rootfs não ficou com 512M."
+            exit 1
+          fi
+
+      - name: Diagnóstico Qt6 e GStreamer
         run: |
           cd buildroot
 
-          echo "=== package/qt6/Config.in existe? ==="
-          if [ -f package/qt6/Config.in ]; then
-            echo "SIM: package/qt6/Config.in existe."
-          else
-            echo "NAO: package/qt6/Config.in nao encontrado!"
-          fi
-
-          echo ""
-          echo "=== Linhas BR2_PACKAGE_QT6 em package/qt6/Config.in ==="
-          grep -n "BR2_PACKAGE_QT6" package/qt6/Config.in || true
-
-          echo ""
-          echo "=== Opções Qt6 disponíveis (grep -R) ==="
-          grep -R "BR2_PACKAGE_QT6" package/qt6/Config.in || true
-
-          echo ""
-          echo "=== Bloco 'menuconfig/config BR2_PACKAGE_QT6' (dependências) ==="
-          grep -n -A 25 -E "^(menuconfig|config) BR2_PACKAGE_QT6$" package/qt6/Config.in || true
-
-          echo ""
-          echo "=== grep ^BR2_PACKAGE_QT6 .config ==="
+          echo "=== Qt6 no .config ==="
           grep -E "^BR2_PACKAGE_QT6" .config || true
 
-          echo ""
-          echo "=== grep ^BR2_PACKAGE_QT6BASE .config ==="
-          grep -E "^BR2_PACKAGE_QT6BASE" .config || true
-
-          echo ""
-          echo "=== grep ^BR2_PACKAGE_GST1 .config ==="
+          echo "=== GStreamer no .config ==="
           grep -E "^BR2_PACKAGE_GST1" .config || true
 
-          echo ""
           echo "=== Hostname e mensagem ==="
           grep -E "^BR2_TARGET_GENERIC_HOSTNAME|^BR2_TARGET_GENERIC_ISSUE" .config || true
 
-          echo ""
-          echo "=== make list-defconfigs | grep gexty ==="
-          make list-defconfigs | grep gexty || true
-
-          echo ""
-          echo "=== Dependências de toolchain do Qt6 no .config ==="
-          for opt in BR2_TOOLCHAIN_BUILDROOT_GLIBC BR2_TOOLCHAIN_BUILDROOT_CXX \
-                     BR2_INSTALL_LIBSTDCPP BR2_TOOLCHAIN_HAS_THREADS \
-                     BR2_TOOLCHAIN_HAS_THREADS_NPTL BR2_USE_WCHAR BR2_ENABLE_LOCALE \
-                     BR2_TOOLCHAIN_GCC_AT_LEAST_8 BR2_HOST_GCC_AT_LEAST_8 \
-                     BR2_STATIC_LIBS BR2_PACKAGE_QT6_ARCH_SUPPORTS; do
-            line=$(grep -E "^${opt}=|^# ${opt} is not set" .config || true)
-            echo "  ${opt}: ${line:-ausente}"
-          done
-
-          echo ""
-          echo "=== Verificação final do Qt6 ==="
-          missing=0
-          for opt in BR2_PACKAGE_QT6 BR2_PACKAGE_QT6BASE BR2_PACKAGE_QT6BASE_GUI; do
-            if grep -q "^${opt}=y" .config; then
-              echo "OK: ${opt}=y"
-            else
-              echo "FALTANDO: ${opt}=y nao esta no .config"
-              missing=1
-            fi
-          done
-          if [ "$missing" = "1" ]; then
-            echo ""
-            echo "ERRO: Qt6 nao foi habilitado. Veja acima as dependencias 'ausente' ou 'is not set'."
-            echo "Interrompendo antes da compilacao para nao gastar horas de build sem Qt6."
+          if ! grep -q "^BR2_PACKAGE_QT6=y" .config; then
+            echo "ERRO: Qt6 não foi habilitado."
             exit 1
           fi
 
@@ -165,4 +124,3 @@ jobs:
           path: |
             gexty-linux-arm64/Image
             gexty-linux-arm64/rootfs.ext4
-            
