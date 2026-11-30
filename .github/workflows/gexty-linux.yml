@@ -16,79 +16,55 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y \
-            build-essential \
-            gcc \
-            g++ \
-            make \
-            cmake \
-            git \
-            wget \
-            curl \
-            cpio \
-            rsync \
-            bc \
-            bison \
-            flex \
-            libssl-dev \
-            libelf-dev \
-            libncurses-dev \
-            unzip \
-            file \
-            python3 \
-            python3-pip \
-            python3-setuptools \
-            texinfo \
-            gawk \
-            diffutils \
-            patch \
-            perl \
-            sed \
-            tar \
-            xz-utils \
-            zlib1g-dev \
-            ninja-build \
-            pkgconf
+            build-essential gcc g++ make cmake git wget curl cpio rsync bc \
+            bison flex libssl-dev libelf-dev libncurses-dev unzip file \
+            python3 python3-pip python3-setuptools texinfo gawk diffutils \
+            patch perl sed tar xz-utils zlib1g-dev ninja-build pkgconf
 
-      - name: Clonar Buildroot
+      - name: Clonar Buildroot mais recente
         run: |
           git clone --depth=1 https://github.com/buildroot/buildroot.git buildroot
+          cd buildroot && git log -1 --oneline
 
-      - name: Criar defconfig do Gexty
+      - name: Criar defconfig do Gexty (dentro de buildroot/configs)
         run: |
           cp buildroot/configs/qemu_aarch64_virt_defconfig \
              buildroot/configs/gexty_qemu_aarch64_defconfig
 
-          cat >> buildroot/configs/gexty_qemu_aarch64_defconfig << 'EOF'
+          cat >> buildroot/configs/gexty_qemu_aarch64_defconfig <<'EOF'
 
-BR2_TARGET_GENERIC_HOSTNAME="gexty"
-BR2_TARGET_GENERIC_ISSUE="Welcome to Gexty"
+          # Toolchain: Qt6 exige C++ (libstdc++), threads NPTL e wchar.
+          # O toolchain interno padrao do Buildroot vem sem C++, por isso o Qt6 era descartado.
+          BR2_TOOLCHAIN_BUILDROOT_GLIBC=y
+          BR2_TOOLCHAIN_BUILDROOT_CXX=y
 
-BR2_PACKAGE_LIBDRM=y
-BR2_PACKAGE_MESA3D=y
+          BR2_TARGET_GENERIC_HOSTNAME="gexty"
+          BR2_TARGET_GENERIC_ISSUE="Welcome to Gexty"
 
-BR2_PACKAGE_QT6=y
-BR2_PACKAGE_QT6BASE=y
-BR2_PACKAGE_QT6BASE_GUI=y
-BR2_PACKAGE_QT6BASE_LINUXFB=y
-BR2_PACKAGE_QT6BASE_WIDGETS=y
-BR2_PACKAGE_QT6DECLARATIVE=y
+          BR2_PACKAGE_LIBDRM=y
+          BR2_PACKAGE_MESA3D=y
 
-BR2_PACKAGE_GSTREAMER1=y
-BR2_PACKAGE_GST1_PLUGINS_BASE=y
-BR2_PACKAGE_GST1_PLUGINS_BASE_PLUGIN_VIDEOCONVERTSCALE=y
-BR2_PACKAGE_GST1_PLUGINS_GOOD=y
-BR2_PACKAGE_GST1_PLUGINS_GOOD_PLUGIN_VPX=y
-BR2_PACKAGE_GST1_PLUGINS_BAD=y
-BR2_PACKAGE_GST1_PLUGINS_BAD_PLUGIN_FBDEV=y
-EOF
+          BR2_PACKAGE_QT6=y
+          BR2_PACKAGE_QT6BASE=y
+          BR2_PACKAGE_QT6BASE_GUI=y
+          BR2_PACKAGE_QT6BASE_LINUXFB=y
+          BR2_PACKAGE_QT6BASE_WIDGETS=y
+          BR2_PACKAGE_QT6DECLARATIVE=y
 
-      - name: Verificar defconfig gerado
-        run: |
-          echo "=== Últimas 30 linhas do defconfig ==="
-          tail -30 buildroot/configs/gexty_qemu_aarch64_defconfig
-          echo ""
-          echo "=== Verificando indentação ($ = fim de linha, sem espaços à esquerda) ==="
-          grep "BR2_PACKAGE_QT6" buildroot/configs/gexty_qemu_aarch64_defconfig | cat -A | head -20
+          BR2_PACKAGE_GSTREAMER1=y
+          BR2_PACKAGE_GST1_PLUGINS_BASE=y
+          BR2_PACKAGE_GST1_PLUGINS_BASE_PLUGIN_VIDEOCONVERTSCALE=y
+          BR2_PACKAGE_GST1_PLUGINS_GOOD=y
+          BR2_PACKAGE_GST1_PLUGINS_GOOD_PLUGIN_VPX=y
+          BR2_PACKAGE_GST1_PLUGINS_BAD=y
+          BR2_PACKAGE_GST1_PLUGINS_BAD_PLUGIN_FBDEV=y
+          EOF
+
+          # Remove a indentacao do YAML das linhas adicionadas
+          sed -i 's/^[[:space:]]*//' buildroot/configs/gexty_qemu_aarch64_defconfig
+
+          echo "=== Últimas 40 linhas do defconfig ==="
+          tail -40 buildroot/configs/gexty_qemu_aarch64_defconfig
 
       - name: Aplicar defconfig e rodar olddefconfig
         run: |
@@ -100,87 +76,72 @@ EOF
         run: |
           cd buildroot
 
-          echo "=============================="
-          echo "=== Config.in Qt6 existe? ==="
-          echo "=============================="
+          echo "=== package/qt6/Config.in existe? ==="
           if [ -f package/qt6/Config.in ]; then
-            echo "ENCONTRADO: package/qt6/Config.in existe."
+            echo "SIM: package/qt6/Config.in existe."
           else
-            echo "AUSENTE: package/qt6/Config.in NAO encontrado!"
+            echo "NAO: package/qt6/Config.in nao encontrado!"
           fi
 
           echo ""
-          echo "=============================="
-          echo "=== Opções Qt6 disponíveis em package/qt6/Config.in ==="
-          echo "=============================="
-          grep -R "BR2_PACKAGE_QT6" package/qt6/Config.in || echo "(nenhuma ocorrência encontrada)"
+          echo "=== Linhas BR2_PACKAGE_QT6 em package/qt6/Config.in ==="
+          grep -n "BR2_PACKAGE_QT6" package/qt6/Config.in || true
 
           echo ""
-          echo "=============================="
-          echo "=== BR2_PACKAGE_QT6 no .config ==="
-          echo "=============================="
-          grep -E "^BR2_PACKAGE_QT6" .config || echo "(BR2_PACKAGE_QT6 nao encontrado no .config)"
+          echo "=== Opções Qt6 disponíveis (grep -R) ==="
+          grep -R "BR2_PACKAGE_QT6" package/qt6/Config.in || true
 
           echo ""
-          echo "=============================="
-          echo "=== BR2_PACKAGE_QT6BASE no .config ==="
-          echo "=============================="
-          grep -E "^BR2_PACKAGE_QT6BASE" .config || echo "(BR2_PACKAGE_QT6BASE nao encontrado no .config)"
+          echo "=== Bloco 'menuconfig/config BR2_PACKAGE_QT6' (dependências) ==="
+          grep -n -A 25 -E "^(menuconfig|config) BR2_PACKAGE_QT6$" package/qt6/Config.in || true
 
           echo ""
-          echo "=============================="
-          echo "=== BR2_PACKAGE_GST1 no .config ==="
-          echo "=============================="
-          grep -E "^BR2_PACKAGE_GST1" .config || echo "(BR2_PACKAGE_GST1 nao encontrado no .config)"
+          echo "=== grep ^BR2_PACKAGE_QT6 .config ==="
+          grep -E "^BR2_PACKAGE_QT6" .config || true
 
           echo ""
-          echo "=============================="
-          echo "=== Hostname e Issue no .config ==="
-          echo "=============================="
-          grep -E "^BR2_TARGET_GENERIC_HOSTNAME|^BR2_TARGET_GENERIC_ISSUE" .config \
-            || echo "(hostname/issue nao encontrado no .config)"
+          echo "=== grep ^BR2_PACKAGE_QT6BASE .config ==="
+          grep -E "^BR2_PACKAGE_QT6BASE" .config || true
 
           echo ""
-          echo "=============================="
-          echo "=== Defconfigs gexty disponíveis ==="
-          echo "=============================="
-          make list-defconfigs | grep gexty || echo "(nenhum defconfig gexty encontrado)"
+          echo "=== grep ^BR2_PACKAGE_GST1 .config ==="
+          grep -E "^BR2_PACKAGE_GST1" .config || true
 
           echo ""
-          echo "=============================="
-          echo "=== Verificação de dependências do Qt6 ==="
-          echo "=============================="
-          if ! grep -q "^BR2_PACKAGE_QT6=y" .config; then
-            echo "ATENCAO: BR2_PACKAGE_QT6=y nao esta presente no .config"
+          echo "=== Hostname e mensagem ==="
+          grep -E "^BR2_TARGET_GENERIC_HOSTNAME|^BR2_TARGET_GENERIC_ISSUE" .config || true
+
+          echo ""
+          echo "=== make list-defconfigs | grep gexty ==="
+          make list-defconfigs | grep gexty || true
+
+          echo ""
+          echo "=== Dependências de toolchain do Qt6 no .config ==="
+          for opt in BR2_TOOLCHAIN_BUILDROOT_GLIBC BR2_TOOLCHAIN_BUILDROOT_CXX \
+                     BR2_INSTALL_LIBSTDCPP BR2_TOOLCHAIN_HAS_THREADS \
+                     BR2_TOOLCHAIN_HAS_THREADS_NPTL BR2_USE_WCHAR BR2_ENABLE_LOCALE \
+                     BR2_TOOLCHAIN_GCC_AT_LEAST_8 BR2_HOST_GCC_AT_LEAST_8 \
+                     BR2_STATIC_LIBS BR2_PACKAGE_QT6_ARCH_SUPPORTS; do
+            line=$(grep -E "^${opt}=|^# ${opt} is not set" .config || true)
+            echo "  ${opt}: ${line:-ausente}"
+          done
+
+          echo ""
+          echo "=== Verificação final do Qt6 ==="
+          missing=0
+          for opt in BR2_PACKAGE_QT6 BR2_PACKAGE_QT6BASE BR2_PACKAGE_QT6BASE_GUI; do
+            if grep -q "^${opt}=y" .config; then
+              echo "OK: ${opt}=y"
+            else
+              echo "FALTANDO: ${opt}=y nao esta no .config"
+              missing=1
+            fi
+          done
+          if [ "$missing" = "1" ]; then
             echo ""
-            echo "--- Dependências necessárias ---"
-            echo "BR2_TOOLCHAIN_HAS_CXX:"
-            grep "BR2_TOOLCHAIN_HAS_CXX" .config || echo "  ausente"
-            echo "BR2_PACKAGE_QT6_ARCH_SUPPORTS:"
-            grep "BR2_PACKAGE_QT6_ARCH_SUPPORTS" .config || echo "  ausente"
-            echo "BR2_INSTALL_LIBSTDCPP:"
-            grep "BR2_INSTALL_LIBSTDCPP" .config || echo "  ausente"
-            echo "BR2_TOOLCHAIN_HAS_THREADS:"
-            grep "BR2_TOOLCHAIN_HAS_THREADS" .config || echo "  ausente"
-            echo "BR2_USE_WCHAR:"
-            grep "BR2_USE_WCHAR" .config || echo "  ausente"
-            echo ""
-            echo "--- Bloco config BR2_PACKAGE_QT6 em package/qt6/Config.in ---"
-            grep -A 20 "^config BR2_PACKAGE_QT6$" package/qt6/Config.in || true
-          else
-            echo "OK: BR2_PACKAGE_QT6=y presente no .config"
-          fi
-
-          if ! grep -q "^BR2_PACKAGE_QT6BASE=y" .config; then
-            echo "ATENCAO: BR2_PACKAGE_QT6BASE=y nao esta presente no .config"
-          else
-            echo "OK: BR2_PACKAGE_QT6BASE=y presente no .config"
-          fi
-
-          if ! grep -q "^BR2_PACKAGE_QT6BASE_GUI=y" .config; then
-            echo "ATENCAO: BR2_PACKAGE_QT6BASE_GUI=y nao esta presente no .config"
-          else
-            echo "OK: BR2_PACKAGE_QT6BASE_GUI=y presente no .config"
+            echo "ERRO: Qt6 nao foi habilitado. Veja acima as dependencias 'ausente' ou 'is not set'."
+            echo "Interrompendo antes da compilacao para nao gastar horas de build sem Qt6."
+            exit 1
           fi
 
       - name: Compilar
@@ -189,13 +150,18 @@ EOF
           make -j$(nproc)
 
       - name: Preparar artefato
+        if: success()
         run: |
           mkdir -p gexty-linux-arm64
           cp buildroot/output/images/Image gexty-linux-arm64/
           cp buildroot/output/images/rootfs.ext4 gexty-linux-arm64/
+          ls -lh gexty-linux-arm64/
 
       - name: Publicar artefato
+        if: success()
         uses: actions/upload-artifact@v4
         with:
           name: gexty-linux-arm64
-          path: gexty-linux-arm64/
+          path: |
+            gexty-linux-arm64/Image
+            gexty-linux-arm64/rootfs.ext4
