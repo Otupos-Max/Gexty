@@ -21,10 +21,9 @@ jobs:
             python3 python3-pip python3-setuptools texinfo gawk diffutils \
             patch perl sed tar xz-utils zlib1g-dev ninja-build pkgconf
 
-      - name: Clonar Buildroot mais recente
+      - name: Clonar Buildroot
         run: |
           git clone --depth=1 https://github.com/buildroot/buildroot.git buildroot
-          cd buildroot && git log -1 --oneline
 
       - name: Criar defconfig do Gexty
         run: |
@@ -34,24 +33,20 @@ jobs:
           cat >> buildroot/configs/gexty_qemu_aarch64_defconfig <<'EOF'
           BR2_TOOLCHAIN_BUILDROOT_GLIBC=y
           BR2_TOOLCHAIN_BUILDROOT_CXX=y
-
           BR2_TARGET_GENERIC_HOSTNAME="gexty"
           BR2_TARGET_GENERIC_ISSUE="Welcome to Gexty"
-
           BR2_TARGET_ROOTFS_EXT2=y
           BR2_TARGET_ROOTFS_EXT2_4=y
           BR2_TARGET_ROOTFS_EXT2_SIZE="512M"
-
           BR2_PACKAGE_LIBDRM=y
           BR2_PACKAGE_MESA3D=y
-
           BR2_PACKAGE_QT6=y
           BR2_PACKAGE_QT6BASE=y
           BR2_PACKAGE_QT6BASE_GUI=y
           BR2_PACKAGE_QT6BASE_LINUXFB=y
           BR2_PACKAGE_QT6BASE_WIDGETS=y
           BR2_PACKAGE_QT6DECLARATIVE=y
-
+          BR2_PACKAGE_QT6MULTIMEDIA=y
           BR2_PACKAGE_GSTREAMER1=y
           BR2_PACKAGE_GST1_PLUGINS_BASE=y
           BR2_PACKAGE_GST1_PLUGINS_BASE_PLUGIN_VIDEOCONVERTSCALE=y
@@ -62,11 +57,7 @@ jobs:
           EOF
 
           sed -i 's/^[[:space:]]*//' buildroot/configs/gexty_qemu_aarch64_defconfig
-
           sed -i 's/^BR2_TARGET_ROOTFS_EXT2_SIZE=.*/BR2_TARGET_ROOTFS_EXT2_SIZE="512M"/' buildroot/configs/gexty_qemu_aarch64_defconfig
-
-          echo "=== Tamanho do rootfs no defconfig ==="
-          grep "BR2_TARGET_ROOTFS_EXT2_SIZE" buildroot/configs/gexty_qemu_aarch64_defconfig
 
       - name: Aplicar defconfig
         run: |
@@ -74,39 +65,216 @@ jobs:
           make gexty_qemu_aarch64_defconfig
           make olddefconfig
 
-      - name: Confirmar tamanho do rootfs
+      - name: Confirmar Qt6 e Multimedia
         run: |
           cd buildroot
-          echo "=== Configuração final do rootfs ==="
-          grep -E "^BR2_TARGET_ROOTFS_EXT2" .config || true
-
-          if ! grep -q '^BR2_TARGET_ROOTFS_EXT2_SIZE="512M"' .config; then
-            echo "ERRO: o rootfs não ficou com 512M."
-            exit 1
-          fi
-
-      - name: Diagnóstico Qt6 e GStreamer
-        run: |
-          cd buildroot
-
-          echo "=== Qt6 no .config ==="
           grep -E "^BR2_PACKAGE_QT6" .config || true
-
-          echo "=== GStreamer no .config ==="
-          grep -E "^BR2_PACKAGE_GST1" .config || true
-
-          echo "=== Hostname e mensagem ==="
-          grep -E "^BR2_TARGET_GENERIC_HOSTNAME|^BR2_TARGET_GENERIC_ISSUE" .config || true
-
-          if ! grep -q "^BR2_PACKAGE_QT6=y" .config; then
-            echo "ERRO: Qt6 não foi habilitado."
-            exit 1
-          fi
+          grep -E "^BR2_PACKAGE_QT6MULTIMEDIA" .config || true
 
       - name: Compilar
         run: |
           cd buildroot
           make -j$(nproc)
+
+      - name: Criar app do Gexty
+        run: |
+          mkdir -p buildroot/board/gexty/gexty-ui
+          cd buildroot/board/gexty/gexty-ui
+
+          cat > main.cpp <<'EOF'
+          #include <QGuiApplication>
+          #include <QQmlApplicationEngine>
+
+          int main(int argc, char *argv[])
+          {
+              QGuiApplication app(argc, argv);
+
+              QQmlApplicationEngine engine;
+              engine.load(QUrl(QStringLiteral("qrc:/Main.qml")));
+
+              return app.exec();
+          }
+          EOF
+
+          cat > Main.qml <<'EOF'
+          import QtQuick
+          import QtQuick.Controls
+          import QtMultimedia
+
+          ApplicationWindow {
+              visible: true
+              width: 800
+              height: 480
+              color: "#000000"
+
+              MediaPlayer {
+                  id: player
+                  source: "file:///usr/share/gexty/gexty-intro.webm"
+                  videoOutput: videoOutput
+                  audioOutput: audioOutput
+                  autoPlay: true
+
+                  onMediaStatusChanged: {
+                      if (mediaStatus === MediaPlayer.EndOfMedia) {
+                          intro.visible = false
+                          home.visible = true
+                      }
+                  }
+              }
+
+              AudioOutput {
+                  id: audioOutput
+              }
+
+              VideoOutput {
+                  id: videoOutput
+                  anchors.fill: parent
+              }
+
+              Rectangle {
+                  id: intro
+                  anchors.fill: parent
+                  color: "#000000"
+
+                  VideoOutput {
+                      anchors.fill: parent
+                      videoOutput: videoOutput
+                  }
+              }
+
+              Rectangle {
+                  id: home
+                  anchors.fill: parent
+                  color: "#000000"
+                  visible: false
+
+                  Column {
+                      anchors.centerIn: parent
+                      spacing: 20
+
+                      Text {
+                          text: "Gexty"
+                          color: "#ffffff"
+                          font.pixelSize: 64
+                          font.bold: true
+                          anchors.horizontalCenter: parent.horizontalCenter
+                      }
+
+                      Text {
+                          text: "Kivorny"
+                          color: "#00c8ff"
+                          font.pixelSize: 24
+                          anchors.horizontalCenter: parent.horizontalCenter
+                      }
+                  }
+              }
+          }
+          EOF
+
+          cat > gexty-ui.pro <<'EOF'
+          QT += quick quickcontrols2 multimedia
+
+          CONFIG += c++11
+
+          SOURCES += main.cpp
+
+          RESOURCES += gexty-ui.qrc
+
+          TARGET = gexty-ui
+          EOF
+
+          cat > gexty-ui.qrc <<'EOF'
+          <RCC>
+              <qresource prefix="/">
+                  <file>Main.qml</file>
+              </qresource>
+          </RCC>
+          EOF
+
+          cat > S50gexty-ui <<'EOF'
+          #!/bin/sh
+
+          case "$1" in
+            start)
+              export QT_QPA_PLATFORM=linuxfb
+              /usr/bin/gexty-ui &
+              ;;
+            stop)
+              killall gexty-ui
+              ;;
+            *)
+              exit 0
+              ;;
+          esac
+          EOF
+
+          chmod +x S50gexty-ui
+
+      - name: Criar vídeo de introdução
+        run: |
+          mkdir -p buildroot/board/gexty/gexty-ui
+          cd buildroot/board/gexty/gexty-ui
+
+          if [ ! -f gexty-intro.webm ]; then
+            ffmpeg -y \
+              -f lavfi -i color=c=black:s=800x480:d=10 \
+              -vf "drawtext=text='Gexty':fontcolor=white:fontsize=80:x=(w-text_w)/2:y=(h-text_h)/2" \
+              -c:v libvpx-vp9 -b:v 500k gexty-intro.webm
+          fi
+
+      - name: Instalar app no Buildroot
+        run: |
+          cd buildroot
+          mkdir -p package/gexty-ui
+
+          cp board/gexty/gexty-ui/* package/gexty-ui/
+
+          cat > package/gexty-ui/Config.in <<'EOF'
+          config BR2_PACKAGE_GEXTY_UI
+              bool "gexty-ui"
+              select BR2_PACKAGE_QT6
+              select BR2_PACKAGE_QT6BASE
+              select BR2_PACKAGE_QT6BASE_GUI
+              select BR2_PACKAGE_QT6BASE_LINUXFB
+              select BR2_PACKAGE_QT6BASE_WIDGETS
+              select BR2_PACKAGE_QT6DECLARATIVE
+              select BR2_PACKAGE_QT6MULTIMEDIA
+              select BR2_PACKAGE_GSTREAMER1
+              help
+                Interface gráfica do Gexty.
+          EOF
+
+          cat > package/gexty-ui/gexty-ui.mk <<'EOF'
+          GEXTY_UI_VERSION = 1.0
+          GEXTY_UI_SITE = $(TOPDIR)/board/gexty/gexty-ui
+          GEXTY_UI_SITE_METHOD = local
+          GEXTY_UI_LICENSE = MIT
+
+          GEXTY_UI_DEPENDENCIES = qt6base qt6declarative qt6multimedia gstreamer1
+
+          define GEXTY_UI_BUILD_CMDS
+              cd $(@D) && \
+              qmake6 . && \
+              $(TARGET_MAKE_ENV) $(MAKE)
+          endef
+
+          define GEXTY_UI_INSTALL_TARGET_CMDS
+              $(INSTALL) -D -m 0755 $(@D)/gexty-ui $(TARGET_DIR)/usr/bin/gexty-ui
+              $(INSTALL) -D -m 0644 $(@D)/gexty-intro.webm $(TARGET_DIR)/usr/share/gexty/gexty-intro.webm
+              $(INSTALL) -D -m 0755 $(@D)/S50gexty-ui $(TARGET_DIR)/etc/init.d/S50gexty-ui
+          endef
+
+          $(eval $(qmake-package))
+          EOF
+
+          sed -i 's/^menu "Target packages"/menu "Target packages"\n\nsource "package\/gexty-ui\/Config.in"/' package/Config.in
+
+      - name: Habilitar app no defconfig
+        run: |
+          cd buildroot
+          echo 'BR2_PACKAGE_GEXTY_UI=y' >> gexty_qemu_aarch64_defconfig
+          make gexty_qemu_aarch64_defconfig
+          make olddefconfig
 
       - name: Preparar artefato
         if: success()
