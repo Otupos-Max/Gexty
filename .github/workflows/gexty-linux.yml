@@ -6,11 +6,17 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 480
+    timeout-minutes: 350
 
     steps:
       - name: Baixar código
         uses: actions/checkout@v4
+
+      - name: Liberar espaço no disco
+        run: |
+          df -h /
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL || true
+          df -h /
 
       - name: Instalar dependências do host
         run: |
@@ -20,6 +26,14 @@ jobs:
             bison flex libssl-dev libelf-dev libncurses-dev unzip file \
             python3 python3-pip python3-setuptools texinfo gawk diffutils \
             patch perl sed tar xz-utils zlib1g-dev ninja-build pkgconf ffmpeg
+
+      - name: Restaurar cache do compilador
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.buildroot-ccache
+          key: gexty-ccache-${{ github.run_id }}
+          restore-keys: |
+            gexty-ccache-
 
       - name: Clonar Buildroot
         run: |
@@ -110,9 +124,11 @@ jobs:
           case "$1" in
             start)
               (
+                ls -l /dev/fb0 /dev/dri > /var/log/gexty-boot.log 2>&1
                 gst-launch-1.0 filesrc location=/usr/share/gexty/gexty-intro.webm ! matroskademux ! vp8dec ! videoconvert ! videoscale ! fbdevsink > /var/log/gexty-intro.log 2>&1
                 export QT_QPA_PLATFORM=linuxfb
                 export QT_QUICK_BACKEND=software
+                export QT_QPA_FONTDIR=/usr/share/fonts/dejavu
                 /usr/bin/gexty-ui > /var/log/gexty-ui.log 2>&1
               ) &
               ;;
@@ -136,6 +152,7 @@ jobs:
               bool "gexty-ui"
               select BR2_PACKAGE_QT6BASE_GUI
               select BR2_PACKAGE_QT6DECLARATIVE
+              select BR2_PACKAGE_QT6DECLARATIVE_QUICK
               select BR2_PACKAGE_GSTREAMER1
               select BR2_PACKAGE_GST1_PLUGINS_BASE
               help
@@ -182,6 +199,7 @@ jobs:
              buildroot/configs/gexty_qemu_aarch64_defconfig
 
           cat >> buildroot/configs/gexty_qemu_aarch64_defconfig <<'EOF'
+          BR2_CCACHE=y
           BR2_TOOLCHAIN_BUILDROOT_GLIBC=y
           BR2_TOOLCHAIN_BUILDROOT_CXX=y
           BR2_TARGET_GENERIC_HOSTNAME="gexty"
@@ -192,12 +210,15 @@ jobs:
           BR2_LINUX_KERNEL_CONFIG_FRAGMENT_FILES="board/gexty/linux-fragment.config"
           BR2_PACKAGE_LIBDRM=y
           BR2_PACKAGE_MESA3D=y
+          BR2_PACKAGE_DEJAVU=y
           BR2_PACKAGE_QT6=y
           BR2_PACKAGE_QT6BASE=y
           BR2_PACKAGE_QT6BASE_GUI=y
           BR2_PACKAGE_QT6BASE_LINUXFB=y
           BR2_PACKAGE_QT6BASE_WIDGETS=y
           BR2_PACKAGE_QT6DECLARATIVE=y
+          BR2_PACKAGE_QT6DECLARATIVE_QUICK=y
+          BR2_PACKAGE_QT6SHADERTOOLS=y
           BR2_PACKAGE_GSTREAMER1=y
           BR2_PACKAGE_GSTREAMER1_INSTALL_TOOLS=y
           BR2_PACKAGE_GST1_PLUGINS_BASE=y
@@ -223,6 +244,7 @@ jobs:
           cd buildroot
           missing=0
           for opt in BR2_PACKAGE_QT6 BR2_PACKAGE_QT6BASE_GUI BR2_PACKAGE_QT6DECLARATIVE \
+                     BR2_PACKAGE_QT6DECLARATIVE_QUICK BR2_PACKAGE_DEJAVU \
                      BR2_PACKAGE_GSTREAMER1 BR2_PACKAGE_GSTREAMER1_INSTALL_TOOLS \
                      BR2_PACKAGE_GST1_PLUGINS_GOOD_PLUGIN_MATROSKA \
                      BR2_PACKAGE_GST1_PLUGINS_GOOD_PLUGIN_VPX \
@@ -235,6 +257,7 @@ jobs:
               missing=1
             fi
           done
+          grep -E "^BR2_PACKAGE_QT6SHADERTOOLS|^BR2_CCACHE=" .config || echo "AVISO: shadertools ou ccache não ativados"
           if [ "$missing" = "1" ]; then
             echo "ERRO: configuração incompleta. Parando antes de compilar."
             exit 1
@@ -244,14 +267,46 @@ jobs:
         run: |
           set -o pipefail
           cd buildroot
-          make -j$(nproc) 2>&1 | tee /tmp/build.log
+          make -k -j$(nproc) 2>&1 | tee /tmp/build.log
 
       - name: Resumo do erro
         if: failure()
         run: |
-          grep -n "\*\*\*\|CMake Error\|error:" /tmp/build.log | tail -n 15 | cut -c1-220 || true
-          echo "----- últimas linhas -----"
-          tail -n 15 /tmp/build.log | cut -c1-220 || true
+          echo "===== PACOTES QUE FALHARAM ====="
+          grep -E "\*\*\* \[.*\] Error" /tmp/build.log | sort -u | cut -c1-200 | head -n 15 || true
+          echo "===== CMAKE ERROR ====="
+          grep -A8 "CMake Error" /tmp/build.log | cut -c1-200 | head -n 40 || true
+          echo "===== OUTRAS CAUSAS COMUNS ====="
+          grep -n -i "no space left\|out of memory\|Killed\|undefined reference\|No rule to make target\|fatal error\|404 Not Found\|cannot find" /tmp/build.log | tail -n 10 | cut -c1-200 || true
+          echo "===== DISCO ====="
+          df -h / || true
+          echo "===== ÚLTIMAS LINHAS ====="
+          tail -n 15 /tmp/build.log | cut -c1-200 || true
+
+      - name: Salvar cache do compilador
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.buildroot-ccache
+          key: gexty-ccache-${{ github.run_id }}
+
+      - name: Conferir o sistema gerado
+        if: success()
+        run: |
+          cd buildroot/output
+          missing=0
+          for f in target/usr/bin/gexty-ui target/usr/share/gexty/gexty-intro.webm \
+                   target/etc/init.d/S50gexty-ui target/usr/bin/gst-launch-1.0 \
+                   images/Image images/rootfs.ext4; do
+            if [ -e "$f" ]; then echo "OK: $f"; else echo "FALTANDO: $f"; missing=1; fi
+          done
+          cat target/etc/hostname || true
+          cat target/etc/issue || true
+          ls target/usr/lib/gstreamer-1.0 | grep -i "vpx\|matroska\|fbdev" || echo "AVISO: plugins GStreamer não encontrados"
+          kcfg=$(find build -maxdepth 2 -path "*linux-*/.config" | head -n 1)
+          echo "Kernel config: $kcfg"
+          grep -E "CONFIG_DRM_VIRTIO_GPU=|CONFIG_DRM_FBDEV_EMULATION=|CONFIG_FB=" "$kcfg" || echo "AVISO: opções de vídeo do kernel NÃO ativadas"
+          if [ "$missing" = "1" ]; then exit 1; fi
 
       - name: Preparar artefato
         if: success()
