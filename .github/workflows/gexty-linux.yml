@@ -64,59 +64,29 @@ jobs:
           cat > Main.qml <<'EOF'
           import QtQuick
           import QtQuick.Window
-          import QtMultimedia
 
           Window {
-              id: root
               visible: true
               width: 800
               height: 480
               color: "black"
-              property bool introDone: false
 
-              function endIntro() { introDone = true }
+              Column {
+                  anchors.centerIn: parent
+                  spacing: 16
 
-              MediaPlayer {
-                  id: player
-                  source: "file:///usr/share/gexty/gexty-intro.webm"
-                  videoOutput: video
-                  Component.onCompleted: player.play()
-                  onMediaStatusChanged: {
-                      if (mediaStatus === MediaPlayer.EndOfMedia)
-                          root.endIntro()
+                  Text {
+                      text: "Gexty"
+                      color: "white"
+                      font.pixelSize: 64
+                      font.bold: true
+                      anchors.horizontalCenter: parent.horizontalCenter
                   }
-                  onErrorOccurred: root.endIntro()
-              }
-
-              VideoOutput {
-                  id: video
-                  anchors.fill: parent
-                  fillMode: VideoOutput.PreserveAspectFit
-                  visible: !root.introDone
-              }
-
-              Rectangle {
-                  anchors.fill: parent
-                  color: "black"
-                  visible: root.introDone
-
-                  Column {
-                      anchors.centerIn: parent
-                      spacing: 16
-
-                      Text {
-                          text: "Gexty"
-                          color: "white"
-                          font.pixelSize: 64
-                          font.bold: true
-                          anchors.horizontalCenter: parent.horizontalCenter
-                      }
-                      Text {
-                          text: "Kivorny"
-                          color: "#00c8ff"
-                          font.pixelSize: 24
-                          anchors.horizontalCenter: parent.horizontalCenter
-                      }
+                  Text {
+                      text: "Kivorny"
+                      color: "#00c8ff"
+                      font.pixelSize: 24
+                      anchors.horizontalCenter: parent.horizontalCenter
                   }
               }
           }
@@ -139,12 +109,16 @@ jobs:
 
           case "$1" in
             start)
-              export QT_QPA_PLATFORM=linuxfb
-              export QT_QUICK_BACKEND=software
-              /usr/bin/gexty-ui > /var/log/gexty-ui.log 2>&1 &
+              (
+                gst-launch-1.0 filesrc location=/usr/share/gexty/gexty-intro.webm ! matroskademux ! vp8dec ! videoconvert ! videoscale ! fbdevsink > /var/log/gexty-intro.log 2>&1
+                export QT_QPA_PLATFORM=linuxfb
+                export QT_QUICK_BACKEND=software
+                /usr/bin/gexty-ui > /var/log/gexty-ui.log 2>&1
+              ) &
               ;;
             stop)
               killall gexty-ui
+              killall gst-launch-1.0
               ;;
             *)
               exit 0
@@ -161,10 +135,9 @@ jobs:
           config BR2_PACKAGE_GEXTY_UI
               bool "gexty-ui"
               select BR2_PACKAGE_QT6BASE_GUI
-              select BR2_PACKAGE_QT6BASE_CONCURRENT
               select BR2_PACKAGE_QT6DECLARATIVE
-              select BR2_PACKAGE_QT6MULTIMEDIA
-              select BR2_PACKAGE_QT6MULTIMEDIA_GSTREAMER
+              select BR2_PACKAGE_GSTREAMER1
+              select BR2_PACKAGE_GST1_PLUGINS_BASE
               help
                 Interface grafica do Gexty.
           EOF
@@ -174,7 +147,7 @@ jobs:
           GEXTY_UI_SITE = $(TOPDIR)/package/gexty-ui/src
           GEXTY_UI_SITE_METHOD = local
           GEXTY_UI_LICENSE = MIT
-          GEXTY_UI_DEPENDENCIES = host-qt6base qt6base qt6declarative qt6multimedia
+          GEXTY_UI_DEPENDENCIES = host-qt6base qt6base qt6declarative gstreamer1 gst1-plugins-base
           GEXTY_UI_CONF_OPTS = -DQT_HOST_PATH=$(HOST_DIR) -DQT_HOST_PATH_CMAKE_DIR=$(HOST_DIR)/lib/cmake
 
           define GEXTY_UI_INSTALL_EXTRA
@@ -224,18 +197,11 @@ jobs:
           BR2_PACKAGE_QT6BASE_GUI=y
           BR2_PACKAGE_QT6BASE_LINUXFB=y
           BR2_PACKAGE_QT6BASE_WIDGETS=y
-          BR2_PACKAGE_QT6BASE_CONCURRENT=y
           BR2_PACKAGE_QT6DECLARATIVE=y
-          BR2_PACKAGE_QT6MULTIMEDIA=y
-          BR2_PACKAGE_QT6MULTIMEDIA_GSTREAMER=y
           BR2_PACKAGE_GSTREAMER1=y
+          BR2_PACKAGE_GSTREAMER1_INSTALL_TOOLS=y
           BR2_PACKAGE_GST1_PLUGINS_BASE=y
-          BR2_PACKAGE_GST1_PLUGINS_BASE_PLUGIN_APP=y
-          BR2_PACKAGE_GST1_PLUGINS_BASE_PLUGIN_PLAYBACK=y
-          BR2_PACKAGE_GST1_PLUGINS_BASE_PLUGIN_TYPEFIND=y
           BR2_PACKAGE_GST1_PLUGINS_BASE_PLUGIN_VIDEOCONVERTSCALE=y
-          BR2_PACKAGE_GST1_PLUGINS_BASE_PLUGIN_AUDIOCONVERT=y
-          BR2_PACKAGE_GST1_PLUGINS_BASE_PLUGIN_AUDIORESAMPLE=y
           BR2_PACKAGE_GST1_PLUGINS_GOOD=y
           BR2_PACKAGE_GST1_PLUGINS_GOOD_PLUGIN_MATROSKA=y
           BR2_PACKAGE_GST1_PLUGINS_GOOD_PLUGIN_VPX=y
@@ -245,7 +211,6 @@ jobs:
           EOF
 
           sed -i 's/^[[:space:]]*//' buildroot/configs/gexty_qemu_aarch64_defconfig
-          sed -i 's/^BR2_TARGET_ROOTFS_EXT2_SIZE=.*/BR2_TARGET_ROOTFS_EXT2_SIZE="512M"/' buildroot/configs/gexty_qemu_aarch64_defconfig
 
       - name: Aplicar defconfig
         run: |
@@ -257,9 +222,12 @@ jobs:
         run: |
           cd buildroot
           missing=0
-          for opt in BR2_PACKAGE_QT6 BR2_PACKAGE_QT6BASE_GUI BR2_PACKAGE_QT6BASE_CONCURRENT \
-                     BR2_PACKAGE_QT6DECLARATIVE BR2_PACKAGE_QT6MULTIMEDIA \
-                     BR2_PACKAGE_QT6MULTIMEDIA_GSTREAMER BR2_PACKAGE_GEXTY_UI; do
+          for opt in BR2_PACKAGE_QT6 BR2_PACKAGE_QT6BASE_GUI BR2_PACKAGE_QT6DECLARATIVE \
+                     BR2_PACKAGE_GSTREAMER1 BR2_PACKAGE_GSTREAMER1_INSTALL_TOOLS \
+                     BR2_PACKAGE_GST1_PLUGINS_GOOD_PLUGIN_MATROSKA \
+                     BR2_PACKAGE_GST1_PLUGINS_GOOD_PLUGIN_VPX \
+                     BR2_PACKAGE_GST1_PLUGINS_BAD_PLUGIN_FBDEV \
+                     BR2_PACKAGE_GEXTY_UI; do
             if grep -q "^${opt}=y" .config; then
               echo "OK: ${opt}"
             else
@@ -267,7 +235,6 @@ jobs:
               missing=1
             fi
           done
-          grep -E "^BR2_TARGET_ROOTFS_EXT2_SIZE|^BR2_LINUX_KERNEL_CONFIG_FRAGMENT_FILES" .config || true
           if [ "$missing" = "1" ]; then
             echo "ERRO: configuração incompleta. Parando antes de compilar."
             exit 1
