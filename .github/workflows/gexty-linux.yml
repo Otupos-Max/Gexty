@@ -19,11 +19,189 @@ jobs:
             build-essential gcc g++ make cmake git wget curl cpio rsync bc \
             bison flex libssl-dev libelf-dev libncurses-dev unzip file \
             python3 python3-pip python3-setuptools texinfo gawk diffutils \
-            patch perl sed tar xz-utils zlib1g-dev ninja-build pkgconf
+            patch perl sed tar xz-utils zlib1g-dev ninja-build pkgconf ffmpeg
 
       - name: Clonar Buildroot
         run: |
           git clone --depth=1 https://github.com/buildroot/buildroot.git buildroot
+          cd buildroot && git log -1 --oneline
+
+      - name: Criar vídeo de introdução
+        run: |
+          mkdir -p buildroot/package/gexty-ui/src
+          if [ -f assets/gexty-intro.webm ]; then
+            echo "Usando o vídeo do repositório: assets/gexty-intro.webm"
+            cp assets/gexty-intro.webm buildroot/package/gexty-ui/src/gexty-intro.webm
+          else
+            echo "Sem vídeo no repositório. Gerando vídeo de teste."
+            ffmpeg -y -f lavfi -i color=c=black:s=800x480:d=10 \
+              -vf "drawtext=text='Gexty':fontcolor=white:fontsize=80:x=(w-text_w)/2:y=(h-text_h)/2" \
+              -c:v libvpx -b:v 400k buildroot/package/gexty-ui/src/gexty-intro.webm \
+            || ffmpeg -y -f lavfi -i color=c=black:s=800x480:d=10 \
+              -c:v libvpx -b:v 400k buildroot/package/gexty-ui/src/gexty-intro.webm
+          fi
+          ls -lh buildroot/package/gexty-ui/src/
+
+      - name: Criar app gexty-ui
+        run: |
+          cd buildroot/package/gexty-ui/src
+
+          cat > main.cpp <<'EOF'
+          #include <QGuiApplication>
+          #include <QQmlApplicationEngine>
+
+          int main(int argc, char *argv[])
+          {
+              QGuiApplication app(argc, argv);
+              QQmlApplicationEngine engine;
+              engine.load(QUrl(QStringLiteral("qrc:/Main.qml")));
+              if (engine.rootObjects().isEmpty())
+                  return 1;
+              return app.exec();
+          }
+          EOF
+
+          cat > Main.qml <<'EOF'
+          import QtQuick
+          import QtQuick.Window
+          import QtMultimedia
+
+          Window {
+              id: root
+              visible: true
+              width: 800
+              height: 480
+              color: "black"
+              property bool introDone: false
+
+              function endIntro() { introDone = true }
+
+              MediaPlayer {
+                  id: player
+                  source: "file:///usr/share/gexty/gexty-intro.webm"
+                  videoOutput: video
+                  Component.onCompleted: player.play()
+                  onMediaStatusChanged: {
+                      if (mediaStatus === MediaPlayer.EndOfMedia)
+                          root.endIntro()
+                  }
+                  onErrorOccurred: root.endIntro()
+              }
+
+              VideoOutput {
+                  id: video
+                  anchors.fill: parent
+                  fillMode: VideoOutput.PreserveAspectFit
+                  visible: !root.introDone
+              }
+
+              Rectangle {
+                  anchors.fill: parent
+                  color: "black"
+                  visible: root.introDone
+
+                  Column {
+                      anchors.centerIn: parent
+                      spacing: 16
+
+                      Text {
+                          text: "Gexty"
+                          color: "white"
+                          font.pixelSize: 64
+                          font.bold: true
+                          anchors.horizontalCenter: parent.horizontalCenter
+                      }
+                      Text {
+                          text: "Kivorny"
+                          color: "#00c8ff"
+                          font.pixelSize: 24
+                          anchors.horizontalCenter: parent.horizontalCenter
+                      }
+                  }
+              }
+          }
+          EOF
+
+          cat > CMakeLists.txt <<'EOF'
+          cmake_minimum_required(VERSION 3.16)
+          project(gexty-ui LANGUAGES CXX)
+          set(CMAKE_CXX_STANDARD 17)
+          set(CMAKE_AUTOMOC ON)
+          find_package(Qt6 REQUIRED COMPONENTS Gui Qml Quick)
+          qt_add_executable(gexty-ui main.cpp)
+          qt_add_resources(gexty-ui "gexty_qml" PREFIX "/" FILES Main.qml)
+          target_link_libraries(gexty-ui PRIVATE Qt6::Gui Qt6::Qml Qt6::Quick)
+          install(TARGETS gexty-ui RUNTIME DESTINATION bin)
+          EOF
+
+          cat > S50gexty-ui <<'EOF'
+          #!/bin/sh
+
+          case "$1" in
+            start)
+              export QT_QPA_PLATFORM=linuxfb
+              export QT_QUICK_BACKEND=software
+              /usr/bin/gexty-ui > /var/log/gexty-ui.log 2>&1 &
+              ;;
+            stop)
+              killall gexty-ui
+              ;;
+            *)
+              exit 0
+              ;;
+          esac
+          EOF
+          chmod +x S50gexty-ui
+
+      - name: Criar pacote Buildroot gexty-ui
+        run: |
+          cd buildroot
+
+          cat > package/gexty-ui/Config.in <<'EOF'
+          config BR2_PACKAGE_GEXTY_UI
+              bool "gexty-ui"
+              select BR2_PACKAGE_QT6BASE_GUI
+              select BR2_PACKAGE_QT6BASE_CONCURRENT
+              select BR2_PACKAGE_QT6DECLARATIVE
+              select BR2_PACKAGE_QT6MULTIMEDIA
+              select BR2_PACKAGE_QT6MULTIMEDIA_GSTREAMER
+              help
+                Interface grafica do Gexty.
+          EOF
+
+          cat > package/gexty-ui/gexty-ui.mk <<'EOF'
+          GEXTY_UI_VERSION = 1.0
+          GEXTY_UI_SITE = $(TOPDIR)/package/gexty-ui/src
+          GEXTY_UI_SITE_METHOD = local
+          GEXTY_UI_LICENSE = MIT
+          GEXTY_UI_DEPENDENCIES = host-qt6base qt6base qt6declarative qt6multimedia
+          GEXTY_UI_CONF_OPTS = -DQT_HOST_PATH=$(HOST_DIR) -DQT_HOST_PATH_CMAKE_DIR=$(HOST_DIR)/lib/cmake
+
+          define GEXTY_UI_INSTALL_EXTRA
+              $(INSTALL) -D -m 0644 $(@D)/gexty-intro.webm $(TARGET_DIR)/usr/share/gexty/gexty-intro.webm
+              $(INSTALL) -D -m 0755 $(@D)/S50gexty-ui $(TARGET_DIR)/etc/init.d/S50gexty-ui
+          endef
+          GEXTY_UI_POST_INSTALL_TARGET_HOOKS += GEXTY_UI_INSTALL_EXTRA
+
+          $(eval $(cmake-package))
+          EOF
+
+          sed -i '/^menu "Target packages"/a source "package/gexty-ui/Config.in"' package/Config.in
+          grep -n "gexty-ui" package/Config.in
+
+      - name: Criar fragmento do kernel (vídeo)
+        run: |
+          mkdir -p buildroot/board/gexty
+          cat > buildroot/board/gexty/linux-fragment.config <<'EOF'
+          CONFIG_DRM=y
+          CONFIG_DRM_VIRTIO_GPU=y
+          CONFIG_DRM_FBDEV_EMULATION=y
+          CONFIG_FB=y
+          CONFIG_FRAMEBUFFER_CONSOLE=y
+          CONFIG_INPUT_EVDEV=y
+          CONFIG_HID_GENERIC=y
+          CONFIG_USB_HID=y
+          EOF
 
       - name: Criar defconfig do Gexty
         run: |
@@ -38,6 +216,7 @@ jobs:
           BR2_TARGET_ROOTFS_EXT2=y
           BR2_TARGET_ROOTFS_EXT2_4=y
           BR2_TARGET_ROOTFS_EXT2_SIZE="512M"
+          BR2_LINUX_KERNEL_CONFIG_FRAGMENT_FILES="board/gexty/linux-fragment.config"
           BR2_PACKAGE_LIBDRM=y
           BR2_PACKAGE_MESA3D=y
           BR2_PACKAGE_QT6=y
@@ -45,15 +224,24 @@ jobs:
           BR2_PACKAGE_QT6BASE_GUI=y
           BR2_PACKAGE_QT6BASE_LINUXFB=y
           BR2_PACKAGE_QT6BASE_WIDGETS=y
+          BR2_PACKAGE_QT6BASE_CONCURRENT=y
           BR2_PACKAGE_QT6DECLARATIVE=y
           BR2_PACKAGE_QT6MULTIMEDIA=y
+          BR2_PACKAGE_QT6MULTIMEDIA_GSTREAMER=y
           BR2_PACKAGE_GSTREAMER1=y
           BR2_PACKAGE_GST1_PLUGINS_BASE=y
+          BR2_PACKAGE_GST1_PLUGINS_BASE_PLUGIN_APP=y
+          BR2_PACKAGE_GST1_PLUGINS_BASE_PLUGIN_PLAYBACK=y
+          BR2_PACKAGE_GST1_PLUGINS_BASE_PLUGIN_TYPEFIND=y
           BR2_PACKAGE_GST1_PLUGINS_BASE_PLUGIN_VIDEOCONVERTSCALE=y
+          BR2_PACKAGE_GST1_PLUGINS_BASE_PLUGIN_AUDIOCONVERT=y
+          BR2_PACKAGE_GST1_PLUGINS_BASE_PLUGIN_AUDIORESAMPLE=y
           BR2_PACKAGE_GST1_PLUGINS_GOOD=y
+          BR2_PACKAGE_GST1_PLUGINS_GOOD_PLUGIN_MATROSKA=y
           BR2_PACKAGE_GST1_PLUGINS_GOOD_PLUGIN_VPX=y
           BR2_PACKAGE_GST1_PLUGINS_BAD=y
           BR2_PACKAGE_GST1_PLUGINS_BAD_PLUGIN_FBDEV=y
+          BR2_PACKAGE_GEXTY_UI=y
           EOF
 
           sed -i 's/^[[:space:]]*//' buildroot/configs/gexty_qemu_aarch64_defconfig
@@ -65,216 +253,38 @@ jobs:
           make gexty_qemu_aarch64_defconfig
           make olddefconfig
 
-      - name: Confirmar Qt6 e Multimedia
+      - name: Conferir configuração antes de compilar
         run: |
           cd buildroot
-          grep -E "^BR2_PACKAGE_QT6" .config || true
-          grep -E "^BR2_PACKAGE_QT6MULTIMEDIA" .config || true
+          missing=0
+          for opt in BR2_PACKAGE_QT6 BR2_PACKAGE_QT6BASE_GUI BR2_PACKAGE_QT6BASE_CONCURRENT \
+                     BR2_PACKAGE_QT6DECLARATIVE BR2_PACKAGE_QT6MULTIMEDIA \
+                     BR2_PACKAGE_QT6MULTIMEDIA_GSTREAMER BR2_PACKAGE_GEXTY_UI; do
+            if grep -q "^${opt}=y" .config; then
+              echo "OK: ${opt}"
+            else
+              echo "FALTANDO: ${opt}"
+              missing=1
+            fi
+          done
+          grep -E "^BR2_TARGET_ROOTFS_EXT2_SIZE|^BR2_LINUX_KERNEL_CONFIG_FRAGMENT_FILES" .config || true
+          if [ "$missing" = "1" ]; then
+            echo "ERRO: configuração incompleta. Parando antes de compilar."
+            exit 1
+          fi
 
       - name: Compilar
         run: |
+          set -o pipefail
           cd buildroot
-          make -j$(nproc)
+          make -j$(nproc) 2>&1 | tee /tmp/build.log
 
-      - name: Criar app do Gexty
+      - name: Resumo do erro
+        if: failure()
         run: |
-          mkdir -p buildroot/board/gexty/gexty-ui
-          cd buildroot/board/gexty/gexty-ui
-
-          cat > main.cpp <<'EOF'
-          #include <QGuiApplication>
-          #include <QQmlApplicationEngine>
-
-          int main(int argc, char *argv[])
-          {
-              QGuiApplication app(argc, argv);
-
-              QQmlApplicationEngine engine;
-              engine.load(QUrl(QStringLiteral("qrc:/Main.qml")));
-
-              return app.exec();
-          }
-          EOF
-
-          cat > Main.qml <<'EOF'
-          import QtQuick
-          import QtQuick.Controls
-          import QtMultimedia
-
-          ApplicationWindow {
-              visible: true
-              width: 800
-              height: 480
-              color: "#000000"
-
-              MediaPlayer {
-                  id: player
-                  source: "file:///usr/share/gexty/gexty-intro.webm"
-                  videoOutput: videoOutput
-                  audioOutput: audioOutput
-                  autoPlay: true
-
-                  onMediaStatusChanged: {
-                      if (mediaStatus === MediaPlayer.EndOfMedia) {
-                          intro.visible = false
-                          home.visible = true
-                      }
-                  }
-              }
-
-              AudioOutput {
-                  id: audioOutput
-              }
-
-              VideoOutput {
-                  id: videoOutput
-                  anchors.fill: parent
-              }
-
-              Rectangle {
-                  id: intro
-                  anchors.fill: parent
-                  color: "#000000"
-
-                  VideoOutput {
-                      anchors.fill: parent
-                      videoOutput: videoOutput
-                  }
-              }
-
-              Rectangle {
-                  id: home
-                  anchors.fill: parent
-                  color: "#000000"
-                  visible: false
-
-                  Column {
-                      anchors.centerIn: parent
-                      spacing: 20
-
-                      Text {
-                          text: "Gexty"
-                          color: "#ffffff"
-                          font.pixelSize: 64
-                          font.bold: true
-                          anchors.horizontalCenter: parent.horizontalCenter
-                      }
-
-                      Text {
-                          text: "Kivorny"
-                          color: "#00c8ff"
-                          font.pixelSize: 24
-                          anchors.horizontalCenter: parent.horizontalCenter
-                      }
-                  }
-              }
-          }
-          EOF
-
-          cat > gexty-ui.pro <<'EOF'
-          QT += quick quickcontrols2 multimedia
-
-          CONFIG += c++11
-
-          SOURCES += main.cpp
-
-          RESOURCES += gexty-ui.qrc
-
-          TARGET = gexty-ui
-          EOF
-
-          cat > gexty-ui.qrc <<'EOF'
-          <RCC>
-              <qresource prefix="/">
-                  <file>Main.qml</file>
-              </qresource>
-          </RCC>
-          EOF
-
-          cat > S50gexty-ui <<'EOF'
-          #!/bin/sh
-
-          case "$1" in
-            start)
-              export QT_QPA_PLATFORM=linuxfb
-              /usr/bin/gexty-ui &
-              ;;
-            stop)
-              killall gexty-ui
-              ;;
-            *)
-              exit 0
-              ;;
-          esac
-          EOF
-
-          chmod +x S50gexty-ui
-
-      - name: Criar vídeo de introdução
-        run: |
-          mkdir -p buildroot/board/gexty/gexty-ui
-          cd buildroot/board/gexty/gexty-ui
-
-          if [ ! -f gexty-intro.webm ]; then
-            ffmpeg -y \
-              -f lavfi -i color=c=black:s=800x480:d=10 \
-              -vf "drawtext=text='Gexty':fontcolor=white:fontsize=80:x=(w-text_w)/2:y=(h-text_h)/2" \
-              -c:v libvpx-vp9 -b:v 500k gexty-intro.webm
-          fi
-
-      - name: Instalar app no Buildroot
-        run: |
-          cd buildroot
-          mkdir -p package/gexty-ui
-
-          cp board/gexty/gexty-ui/* package/gexty-ui/
-
-          cat > package/gexty-ui/Config.in <<'EOF'
-          config BR2_PACKAGE_GEXTY_UI
-              bool "gexty-ui"
-              select BR2_PACKAGE_QT6
-              select BR2_PACKAGE_QT6BASE
-              select BR2_PACKAGE_QT6BASE_GUI
-              select BR2_PACKAGE_QT6BASE_LINUXFB
-              select BR2_PACKAGE_QT6BASE_WIDGETS
-              select BR2_PACKAGE_QT6DECLARATIVE
-              select BR2_PACKAGE_QT6MULTIMEDIA
-              select BR2_PACKAGE_GSTREAMER1
-              help
-                Interface gráfica do Gexty.
-          EOF
-
-          cat > package/gexty-ui/gexty-ui.mk <<'EOF'
-          GEXTY_UI_VERSION = 1.0
-          GEXTY_UI_SITE = $(TOPDIR)/board/gexty/gexty-ui
-          GEXTY_UI_SITE_METHOD = local
-          GEXTY_UI_LICENSE = MIT
-
-          GEXTY_UI_DEPENDENCIES = qt6base qt6declarative qt6multimedia gstreamer1
-
-          define GEXTY_UI_BUILD_CMDS
-              cd $(@D) && \
-              qmake6 . && \
-              $(TARGET_MAKE_ENV) $(MAKE)
-          endef
-
-          define GEXTY_UI_INSTALL_TARGET_CMDS
-              $(INSTALL) -D -m 0755 $(@D)/gexty-ui $(TARGET_DIR)/usr/bin/gexty-ui
-              $(INSTALL) -D -m 0644 $(@D)/gexty-intro.webm $(TARGET_DIR)/usr/share/gexty/gexty-intro.webm
-              $(INSTALL) -D -m 0755 $(@D)/S50gexty-ui $(TARGET_DIR)/etc/init.d/S50gexty-ui
-          endef
-
-          $(eval $(qmake-package))
-          EOF
-
-          sed -i 's/^menu "Target packages"/menu "Target packages"\n\nsource "package\/gexty-ui\/Config.in"/' package/Config.in
-
-      - name: Habilitar app no defconfig
-        run: |
-          cd buildroot
-          echo 'BR2_PACKAGE_GEXTY_UI=y' >> gexty_qemu_aarch64_defconfig
-          make gexty_qemu_aarch64_defconfig
-          make olddefconfig
+          grep -n "\*\*\*\|CMake Error\|error:" /tmp/build.log | tail -n 15 | cut -c1-220 || true
+          echo "----- últimas linhas -----"
+          tail -n 15 /tmp/build.log | cut -c1-220 || true
 
       - name: Preparar artefato
         if: success()
