@@ -43,18 +43,21 @@ jobs:
       - name: Criar vídeo de introdução
         run: |
           mkdir -p buildroot/package/gexty-ui/src
-          if [ -f assets/gexty-intro.webm ]; then
-            echo "Usando o vídeo do repositório: assets/gexty-intro.webm"
-            cp assets/gexty-intro.webm buildroot/package/gexty-ui/src/gexty-intro.webm
+          DEST=buildroot/package/gexty-ui/src/gexty.webm
+          if [ -f gexty.webm ]; then
+            echo "USANDO O SEU VÍDEO: gexty.webm (raiz do repositório)"
+            cp gexty.webm "$DEST"
+          elif [ -f assets/gexty.webm ]; then
+            echo "USANDO O SEU VÍDEO: assets/gexty.webm"
+            cp assets/gexty.webm "$DEST"
           else
-            echo "Sem vídeo no repositório. Gerando vídeo de teste."
-            ffmpeg -y -f lavfi -i color=c=black:s=800x480:d=10 \
-              -vf "drawtext=text='Gexty':fontcolor=white:fontsize=80:x=(w-text_w)/2:y=(h-text_h)/2" \
-              -c:v libvpx -b:v 400k buildroot/package/gexty-ui/src/gexty-intro.webm \
-            || ffmpeg -y -f lavfi -i color=c=black:s=800x480:d=10 \
-              -c:v libvpx -b:v 400k buildroot/package/gexty-ui/src/gexty-intro.webm
+            echo "ERRO: gexty.webm NÃO foi encontrado no repositório."
+            echo "Arquivos .webm encontrados:"
+            find . -name "*.webm" -not -path "./buildroot/*" || true
+            exit 1
           fi
-          ls -lh buildroot/package/gexty-ui/src/
+          ls -lh "$DEST"
+          ffprobe -hide_banner "$DEST" 2>&1 | grep -i "duration\|stream" || true
 
       - name: Criar app gexty-ui
         run: |
@@ -125,7 +128,8 @@ jobs:
             start)
               (
                 ls -l /dev/fb0 /dev/dri > /var/log/gexty-boot.log 2>&1
-                gst-launch-1.0 filesrc location=/usr/share/gexty/gexty-intro.webm ! matroskademux ! vp8dec ! videoconvert ! videoscale ! fbdevsink > /var/log/gexty-intro.log 2>&1
+                gst-launch-1.0 filesrc location=/usr/share/gexty/gexty.webm ! matroskademux ! decodebin ! videoconvert ! videoscale ! fbdevsink > /var/log/gexty-intro.log 2>&1
+                export LANG=C.UTF-8
                 export QT_QPA_PLATFORM=linuxfb
                 export QT_QUICK_BACKEND=software
                 export QT_QPA_FONTDIR=/usr/share/fonts/dejavu
@@ -168,7 +172,7 @@ jobs:
           GEXTY_UI_CONF_OPTS = -DQT_HOST_PATH=$(HOST_DIR) -DQT_HOST_PATH_CMAKE_DIR=$(HOST_DIR)/lib/cmake
 
           define GEXTY_UI_INSTALL_EXTRA
-              $(INSTALL) -D -m 0644 $(@D)/gexty-intro.webm $(TARGET_DIR)/usr/share/gexty/gexty-intro.webm
+              $(INSTALL) -D -m 0644 $(@D)/gexty.webm $(TARGET_DIR)/usr/share/gexty/gexty.webm
               $(INSTALL) -D -m 0755 $(@D)/S50gexty-ui $(TARGET_DIR)/etc/init.d/S50gexty-ui
           endef
           GEXTY_UI_POST_INSTALL_TARGET_HOOKS += GEXTY_UI_INSTALL_EXTRA
@@ -222,6 +226,8 @@ jobs:
           BR2_PACKAGE_GSTREAMER1=y
           BR2_PACKAGE_GSTREAMER1_INSTALL_TOOLS=y
           BR2_PACKAGE_GST1_PLUGINS_BASE=y
+          BR2_PACKAGE_GST1_PLUGINS_BASE_PLUGIN_PLAYBACK=y
+          BR2_PACKAGE_GST1_PLUGINS_BASE_PLUGIN_TYPEFIND=y
           BR2_PACKAGE_GST1_PLUGINS_BASE_PLUGIN_VIDEOCONVERTSCALE=y
           BR2_PACKAGE_GST1_PLUGINS_GOOD=y
           BR2_PACKAGE_GST1_PLUGINS_GOOD_PLUGIN_MATROSKA=y
@@ -246,6 +252,8 @@ jobs:
           for opt in BR2_PACKAGE_QT6 BR2_PACKAGE_QT6BASE_GUI BR2_PACKAGE_QT6DECLARATIVE \
                      BR2_PACKAGE_QT6DECLARATIVE_QUICK BR2_PACKAGE_DEJAVU \
                      BR2_PACKAGE_GSTREAMER1 BR2_PACKAGE_GSTREAMER1_INSTALL_TOOLS \
+                     BR2_PACKAGE_GST1_PLUGINS_BASE_PLUGIN_PLAYBACK \
+                     BR2_PACKAGE_GST1_PLUGINS_BASE_PLUGIN_TYPEFIND \
                      BR2_PACKAGE_GST1_PLUGINS_GOOD_PLUGIN_MATROSKA \
                      BR2_PACKAGE_GST1_PLUGINS_GOOD_PLUGIN_VPX \
                      BR2_PACKAGE_GST1_PLUGINS_BAD_PLUGIN_FBDEV \
@@ -295,17 +303,15 @@ jobs:
         run: |
           cd buildroot/output
           missing=0
-          for f in target/usr/bin/gexty-ui target/usr/share/gexty/gexty-intro.webm \
+          for f in target/usr/bin/gexty-ui target/usr/share/gexty/gexty.webm \
                    target/etc/init.d/S50gexty-ui target/usr/bin/gst-launch-1.0 \
                    images/Image images/rootfs.ext4; do
             if [ -e "$f" ]; then echo "OK: $f"; else echo "FALTANDO: $f"; missing=1; fi
           done
+          ls -l target/usr/share/gexty/gexty.webm
           cat target/etc/hostname || true
           cat target/etc/issue || true
-          ls target/usr/lib/gstreamer-1.0 | grep -i "vpx\|matroska\|fbdev" || echo "AVISO: plugins GStreamer não encontrados"
-          kcfg=$(find build -maxdepth 2 -path "*linux-*/.config" | head -n 1)
-          echo "Kernel config: $kcfg"
-          grep -E "CONFIG_DRM_VIRTIO_GPU=|CONFIG_DRM_FBDEV_EMULATION=|CONFIG_FB=" "$kcfg" || echo "AVISO: opções de vídeo do kernel NÃO ativadas"
+          ls target/usr/lib/gstreamer-1.0 | grep -i "vpx\|matroska\|fbdev\|playback\|typefind" || echo "AVISO: plugins GStreamer não encontrados"
           if [ "$missing" = "1" ]; then exit 1; fi
 
       - name: Preparar artefato
