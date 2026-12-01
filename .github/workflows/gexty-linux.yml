@@ -44,18 +44,15 @@ jobs:
         run: |
           mkdir -p buildroot/package/gexty-ui/src
           DEST=buildroot/package/gexty-ui/src/gexty.webm
-          if [ -f gexty.webm ]; then
-            echo "USANDO O SEU VÍDEO: gexty.webm (raiz do repositório)"
-            cp gexty.webm "$DEST"
-          elif [ -f assets/gexty.webm ]; then
-            echo "USANDO O SEU VÍDEO: assets/gexty.webm"
-            cp assets/gexty.webm "$DEST"
-          else
+          SRC=$(find . -name "gexty.webm" -not -path "./buildroot/*" | head -n 1)
+          if [ -z "$SRC" ]; then
             echo "ERRO: gexty.webm NÃO foi encontrado no repositório."
             echo "Arquivos .webm encontrados:"
             find . -name "*.webm" -not -path "./buildroot/*" || true
             exit 1
           fi
+          echo "USANDO O SEU VÍDEO: $SRC"
+          cp "$SRC" "$DEST"
           ls -lh "$DEST"
           ffprobe -hide_banner "$DEST" 2>&1 | grep -i "duration\|stream" || true
 
